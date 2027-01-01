@@ -11,8 +11,9 @@ export type Measure = {
   number: string;
   key: string;
   notes: ScoreNote[];
+  length?: number;
 };
-export type Score = { measures: Measure[]; title: string };
+export type Score = { measures: Measure[]; title: string; tempo?: number };
 
 const children = (element: Element, tag: string) =>
   Array.from(element.children).filter(child => child.localName === tag);
@@ -116,6 +117,7 @@ export async function readMusicDocument(bytes: Uint8Array, compressed: boolean):
     if (!measures[index]) measures[index] = { number, key: state.key, notes: [] };
     const measure = measures[index];
     let cursor = 0;
+    let end = 0;
     let previousOnset = 0;
     for (const item of Array.from(element.children)) {
       if (item.localName === "attributes") {
@@ -129,6 +131,7 @@ export async function readMusicDocument(bytes: Uint8Array, compressed: boolean):
       } else if (item.localName === "backup" || item.localName === "forward") {
         const duration = Number(value(item, "duration")) / state.divisions || 0;
         cursor += item.localName === "backup" ? -duration : duration;
+        end = Math.max(end, cursor);
       } else if (item.localName === "note") {
         const duration = Number(value(item, "duration")) / state.divisions || 0;
         const chord = !!child(item, "chord");
@@ -149,8 +152,10 @@ export async function readMusicDocument(bytes: Uint8Array, compressed: boolean):
           }
         }
         if (!chord) cursor += duration;
+        end = Math.max(end, cursor, onset + duration);
       }
     }
+    measure.length = Math.max(measure.length ?? 0, end);
   }
   if (root.localName === "score-partwise") {
     for (const part of children(root, "part")) {
@@ -169,5 +174,11 @@ export async function readMusicDocument(bytes: Uint8Array, compressed: boolean):
     });
   }
   if (!measures.length) throw new Error("La partitura no contiene compases.");
-  return { measures, title: doc.getElementsByTagName("work-title")[0]?.textContent?.trim() || "Partitura" };
+  const soundTempo = Number(doc.querySelector("sound[tempo]")?.getAttribute("tempo"));
+  const metronome = doc.querySelector("metronome");
+  const perMinute = metronome ? Number(value(metronome, "per-minute")) : 0;
+  const beatUnits: Record<string, number> = { whole: 4, half: 2, quarter: 1, eighth: 0.5, "16th": 0.25 };
+  const beat = metronome ? beatUnits[value(metronome, "beat-unit")] ?? 1 : 1;
+  const tempo = soundTempo > 0 ? soundTempo : perMinute > 0 ? perMinute * beat : 100;
+  return { measures, tempo, title: doc.getElementsByTagName("work-title")[0]?.textContent?.trim() || "Partitura" };
 }

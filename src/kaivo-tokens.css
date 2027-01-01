@@ -1,0 +1,37 @@
+:root{
+  color-scheme:dark;
+  --instrument-black:#202329;
+  --panel-graphite:#30343D;
+  --panel-raised:#3A3F49;
+  --panel-inset:#252930;
+  --ivory-keys:#E8E2D5;
+  --lcd-silver:#A8A5A0;
+  --muted-text:#858A91;
+  --signal-green:#70C58A;
+  --signal-blue:#56B9DC;
+  --signal-yellow:#E9C45C;
+  --signal-red:#E66C69;
+  --lcd-amber:#B98A50;
+  --lcd-amber-deep:#A8753F;
+  --lcd-text:#382719;
+  --lcd-text-secondary:#684B30;
+  --lcd-divider:#8D673D;
+  --text:#F1EEE7;
+  --text-secondary:#C2C2BE;
+  --border:#484D56;
+  --edge-light:#50555F;
+  --key-dark:#222934;
+  --key-edge:#AAA69C;
+  --paper-ink:#34363A;
+  --shadow:0 4px 12px rgb(0 0 0 / 18%);
+  --raised-edge:inset 0 1px 0 rgb(255 255 255 / 7%);
+  --focus:#8BCDEC;
+  --radius-panel:12px;
+  --radius-control:8px;
+  --radius-badge:5px;
+  --gap-section:16px;
+  --gap-control:8px;
+  --font-brand:"Space Grotesk","Segoe UI",Arial,sans-serif;
+  --font-ui:Inter,"Segoe UI",Arial,sans-serif;
+  --font-lcd:"Share Tech Mono","Cascadia Mono",Consolas,monospace;
+}

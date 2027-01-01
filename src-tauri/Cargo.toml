@@ -1,7 +1,8 @@
 [package]
 name = "piano-ocr"
 version = "0.1.0"
-description = "A Tauri App"
+description = "Kaivo Music Learning Companion"
+license = "AGPL-3.0-only"
 authors = ["you"]
 edition = "2024"
 

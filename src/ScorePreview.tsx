@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
+import type { Ref } from "react";
 import type { Measure, Score, ScoreNote } from "./musicDocument";
 import { pianoPointerHandlers, tapPiano } from "./pianoAudio";
 import { localizedNote, useI18n } from "./i18n";
+import { handColor } from "./scoreTimeline";
 
 const figures: Record<string, string> = {
   maxima: "Máxima", long: "Longa", breve: "Breve", whole: "Redonda", half: "Blanca",
@@ -17,23 +19,17 @@ function durationLabel(duration: number, language: string) {
   return Number(duration.toFixed(3)).toLocaleString(language, { maximumFractionDigits: 3 });
 }
 
-export function noteColor(onset: number, measure: Measure, staff: number) {
-  const times = [...new Set(measure.notes.filter(n => n.staff === staff).map(n => n.onset))].sort((a, b) => a - b);
-  const index = Math.max(0, times.indexOf(onset));
-  return `hsl(${Math.round(360 * index / Math.max(1, times.length))} 78% 53%)`;
-}
-
 // A compact schematic for MusicXML imports, which have no source image.
 type Upcoming = { staff: number; onset: number } | null;
 
-export function ScorePreview({ measure, upcoming = null }: { measure: Measure; upcoming?: Upcoming }) {
+export function ScorePreview({ measure, upcoming = null, onSelectNote, diagramRef }: {
+  measure: Measure; upcoming?: Upcoming; onSelectNote: (onset: number, staff: number) => void; diagramRef?: Ref<SVGSVGElement>;
+}) {
   const { t, language } = useI18n();
   const times = [...new Set(measure.notes.map(n => n.onset))].sort((a, b) => a - b);
   const width = Math.max(420, 95 + times.length * 35);
   return <div className="score-schematic">
-    <div className="schematic-label">{t("Compás")} {measure.number} · {t("Vista esquemática")}</div>
-    {upcoming && <div className="upcoming-label">{t("Nota actual")}</div>}
-    <svg viewBox={`0 0 ${width} 174`} role="group" aria-label={`${t("Vista de notas del compás")} ${measure.number}`} style={{ minWidth: Math.min(width, 700) }}>
+    <svg ref={diagramRef} viewBox={`0 0 ${width} 174`} role="group" aria-label={`${t("Vista de notas del compás")} ${measure.number}`}>
       <rect x="5" y="8" width={width - 10} height="145" rx="8" fill="#f3edff" stroke="#805cdb" strokeWidth="2"/>
       {[0, 1].map(staff => <g key={staff}>
         {Array.from({ length: 5 }, (_, i) => <line key={i} x1="12" x2={width - 12} y1={24 + staff * 82 + i * 8} y2={24 + staff * 82 + i * 8} stroke="#888398" strokeWidth="1"/>)}
@@ -48,13 +44,15 @@ export function ScorePreview({ measure, upcoming = null }: { measure: Measure; u
         const bottom = n.staff === 1 ? 4 * 7 + 2 : 2 * 7 + 4;
         const y = 56 + (n.staff - 1) * 82 - (degree - bottom) * 4;
         const x = 66 + times.indexOf(n.onset) * (width - 94) / Math.max(1, times.length - 1);
-        const color = noteColor(n.onset, measure, n.staff);
-        const isUpcoming = upcoming?.staff === n.staff && upcoming.onset === n.onset;
+        const color = handColor(n.staff, n.onset, measure, upcoming?.onset ?? null);
+        const isUpcoming = upcoming?.onset === n.onset;
         const order = [...new Set(measure.notes.filter(note => note.staff === n.staff).map(note => note.onset))].sort((a, b) => a - b).indexOf(n.onset) + 1;
+        const pointer = pianoPointerHandlers(n.midi);
         return <g key={i} className={`playable-svg ${isUpcoming ? "upcoming-note" : ""}`} role="button" tabIndex={0} aria-label={`${t("Tocar")} ${localizedNote(n.name, language)}${isUpcoming ? `, ${t("Nota actual")}` : ""}`}
-          {...pianoPointerHandlers(n.midi)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); tapPiano(n.midi); } }}>
+          {...pointer} onPointerDown={e => { if (e.button === 0) onSelectNote(n.onset, n.staff); pointer.onPointerDown(e); }}
+          onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); onSelectNote(n.onset, n.staff); tapPiano(n.midi); } }}>
           <rect x={x - 10} y={y - 12} width="20" height="22" fill="transparent"/>
-          {isUpcoming && <ellipse className="upcoming-halo" cx={x} cy={y} rx="11" ry="9"/>}
+          {isUpcoming && <ellipse className="upcoming-halo" cx={x} cy={y} rx="8" ry="6"/>}
           {Array.from({ length: 8 }, (_, j) => j + 1).map(j => {
             const top = 24 + (n.staff - 1) * 82 - j * 8;
             const low = 56 + (n.staff - 1) * 82 + j * 8;
@@ -72,6 +70,8 @@ export function ScorePreview({ measure, upcoming = null }: { measure: Measure; u
         </g>;
       })}
     </svg>
+    <details className="figure-details">
+    <summary>{t("Notas en el compás")} · {measure.notes.length}</summary>
     <div className="figure-list">
       {[1, 2].map(staff => {
         const notes = measure.notes.filter(n => n.staff === staff).sort((a, b) => a.onset - b.onset);
@@ -79,35 +79,54 @@ export function ScorePreview({ measure, upcoming = null }: { measure: Measure; u
         return <div key={staff} className="figure-staff">
           <strong>{t(staff === 1 ? "Mano derecha" : "Mano izquierda")}</strong>
           {notes.length ? notes.map((note, i) => <button type="button"
-            className={`figure-row playable-row ${upcoming?.staff === staff && upcoming.onset === note.onset ? "upcoming-row" : ""}`} key={i}
+            className={`figure-row playable-row ${upcoming?.onset === note.onset ? "upcoming-row" : ""}`} key={i}
             aria-label={`${t("Tocar")} ${localizedNote(note.name, language)}, ${t(figure(note))}`} {...pianoPointerHandlers(note.midi)}
-            onClick={e => { if (e.detail === 0) tapPiano(note.midi); }}>
-            <span className="figure-order" style={{ background: noteColor(note.onset, measure, staff) }}>{times.indexOf(note.onset) + 1}</span>
+            onPointerDown={e => { if (e.button === 0) onSelectNote(note.onset, staff); pianoPointerHandlers(note.midi).onPointerDown(e); }}
+            onClick={e => { if (e.detail === 0) { onSelectNote(note.onset, staff); tapPiano(note.midi); } }}>
+            <span className="figure-order" style={{ background: handColor(staff, note.onset, measure, upcoming?.onset ?? null) }}>{times.indexOf(note.onset) + 1}</span>
             <span>{localizedNote(note.name, language)}</span><span>{t(figure(note))}{note.dots > 0 ? ` · ${t("con puntillo")}` : ""}</span>
             <span>{durationLabel(note.duration, language)} {t("pulsos de negra")}</span>
           </button>) : <span className="figure-empty">{t("Sin notas")}</span>}
         </div>;
       })}
     </div>
+    </details>
   </div>;
 }
 
-export function SchematicScore({ score, selected, onSelect, upcoming }: {
+export function SchematicScore({ score, selected, onSelect, upcoming, onSelectNote }: {
   score: Score; selected: number; onSelect: (index: number) => void; upcoming: Upcoming;
+  onSelectNote: (index: number, onset: number, staff: number) => void;
 }) {
   const { t } = useI18n();
-  const active = useRef<HTMLElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const diagram = useRef<SVGSVGElement>(null);
   useEffect(() => {
-    active.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }, [selected]);
-  return <div className="schematic-score">
-    <div className="schematic-label">{t("Vista esquemática · Cada compás aparece una vez")}</div>
-    {score.measures.map((measure, index) => <section key={index} ref={index === selected ? active : undefined}
+    const container = viewport.current;
+    const target = diagram.current;
+    if (!container || !target) return;
+    function focusDiagram() {
+      if (!container || !target) return;
+      const frame = container.getBoundingClientRect();
+      const rect = target.getBoundingClientRect();
+      if (rect.top < frame.top + 4 || rect.bottom > frame.bottom - 4) {
+        container.scrollTop += rect.top - frame.top - Math.max(4, (frame.height - rect.height) / 2);
+      }
+    }
+    focusDiagram();
+    const observer = new ResizeObserver(focusDiagram);
+    observer.observe(container);
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [selected, upcoming?.onset]);
+  return <div className="schematic-score" ref={viewport}>
+    {score.measures.map((measure, index) => <section key={index}
       className={`schematic-card ${index === selected ? "current" : ""}`}>
       <button className="schematic-select" aria-pressed={index === selected} onClick={() => onSelect(index)}>
-        {t("Compás")} {measure.number}{index === selected ? ` · ${t("Activo")}` : ""}
+        {t("Compás")} {measure.number}
       </button>
-      <ScorePreview measure={measure} upcoming={index === selected ? upcoming : null}/>
+      <ScorePreview measure={measure} upcoming={index === selected ? upcoming : null} diagramRef={index === selected ? diagram : undefined}
+        onSelectNote={(onset, staff) => onSelectNote(index, onset, staff)}/>
     </section>)}
   </div>;
 }

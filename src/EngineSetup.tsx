@@ -85,7 +85,7 @@ export function EngineSetup({ configured, onSave, onClose }: {
   async function install() {
     try {
       await invoke("install_engine");
-      setMessage("Completa el asistente del sistema. Cattler buscará Audiveris al volver a esta ventana.");
+      setMessage("Completa el asistente del sistema. Kaivo buscará Audiveris al volver a esta ventana.");
     } catch (error) { setMessage(String(error)); }
   }
   const percent = progress.total ? Math.min(100, Math.round(progress.received / progress.total * 100)) : null;
@@ -103,7 +103,7 @@ export function EngineSetup({ configured, onSave, onClose }: {
           <button className="primary" onClick={() => void install()}>{t("Instalar Audiveris")}</button>
           <button className="secondary" onClick={() => void detect()}>{t("Detectar instalación")}</button>
         </div> : status?.directDownload ? <>
-          <p className="engine-description">{t("Cattler descargará el instalador oficial. Después podrás completar la instalación con el asistente del sistema.")}</p>
+          <p className="engine-description">{t("Kaivo descargará el instalador oficial. Después podrás completar la instalación con el asistente del sistema.")}</p>
           <div className="license-note">
             <strong>{t("Licencia GNU AGPLv3")}</strong>
             <p>{t("Audiveris es software libre de sus autores. Puedes usarlo y redistribuirlo bajo las condiciones de su licencia.")}</p>

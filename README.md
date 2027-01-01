@@ -1,56 +1,61 @@
-# Cattler
+<div align="center">
+  <img src="public/brand/kaivo-mark.svg" width="96" height="96" alt="Logo de Kaivo">
+  <h1>Kaivo</h1>
+  <p><strong>Music Learning Companion</strong></p>
+  <p>Visor de partituras de piano para explorar la relación entre las notas y el teclado.</p>
+</div>
 
-Visor de partituras de piano con React, TypeScript, Tauri y Rust.
+![Kaivo con la vista esquemática, información musical y teclado](docs/images/kaivo-workspace.png)
+
+## Qué es Kaivo
+
+Kaivo es una aplicación de escritorio gratuita para estudiar partituras de piano. Importa una partitura, selecciona un compás y observa dónde se encuentran sus notas en el teclado. La mano derecha se muestra en azul y la izquierda en rojo. La intensidad indica la proximidad temporal a la nota seleccionada.
+
+La vista esquemática muestra notas y duraciones. Kaivo está pensado como apoyo visual para el aprendizaje y no como editor de notación.
+
+## Descargar
+
+Consulta los instaladores disponibles en [Releases](https://github.com/gonzalologorg/Cattler/releases). La primera publicación incluye un instalador para Windows x64. Para reconocer PDF e imágenes se necesita Audiveris, que se instala por separado mediante el asistente **Motor OMR**.
+
+## Cómo usarlo
+
+1. Abre Kaivo y selecciona **Abrir archivo**, o arrastra un PDF, JPG, PNG, MXL o MusicXML.
+2. Para PDF e imágenes, configura Audiveris desde **Motor OMR** si aún no está instalado. Los archivos MXL y MusicXML se leen directamente.
+3. Elige un compás o pulsa una nota del esquema para seleccionar su instante. El panel derecho muestra las teclas correspondientes y el piano indica ambas manos.
+4. Usa las flechas izquierda y derecha para cambiar de compás. Las flechas arriba y abajo seleccionan la mano. Mantén **Espacio** para seguir el ritmo y suéltalo para detenerlo.
+5. Pulsa las teclas del piano para escucharlas. También puedes utilizar A W S E D F T G Y H U J K O L P ; en el teclado físico.
+
+Los documentos recientes y la caché ayudan a evitar procesamientos repetidos. Si el archivo original desaparece, se elimina de recientes. El tempo inicial de MusicXML guía la reproducción; si falta se usan 100 BPM. Los cambios de tempo internos todavía no se aplican.
+
+## Cómo funciona
+
+La interfaz utiliza React y TypeScript. Tauri conecta la aplicación con Rust, que gestiona archivos, recientes, caché y la ejecución de Audiveris. Audiveris exporta MusicXML para que Kaivo lea las alturas, pentagramas, compases y duraciones. El sonido utiliza muestras locales de Salamander Grand Piano.
+
+Audiveris es un proyecto independiente y no se incluye en el instalador de Kaivo. El reconocimiento depende de la calidad del documento y puede contener errores. Consulta [los avisos de componentes externos](THIRD_PARTY_NOTICES.md).
 
 ## Desarrollo
 
+Requisitos para Windows
+
+- Node.js 22.12 o posterior y npm
+- Rust con la cadena de herramientas de Windows y los requisitos de [Tauri](https://v2.tauri.app/start/prerequisites/)
+
 ```powershell
-npm install
+npm ci
 npm run tauri dev
 ```
 
-Para comprobar la compilación y las pruebas nativas
+Para compilar y comprobar
 
 ```powershell
 npm run build
 cargo test --manifest-path src-tauri/Cargo.toml
+node --experimental-strip-types --test tests/scoreTimeline.test.mjs
+npm run tauri build -- --bundles nsis
 ```
 
-## Importación
+Los instaladores de Windows se generan en `src-tauri/target/release/bundle/nsis/`.
 
-- MXL y MusicXML se interpretan directamente en la interfaz. El lector admite partituras partwise y timewise con alturas temperadas.
-- Para PDF, JPG y PNG, Cattler ofrece el asistente de Audiveris si falta el motor. También puedes abrir **Motor OMR**.
-- En Windows x64 y macOS, lee y acepta la licencia, descarga el instalador oficial dentro de Cattler y pulsa **Instalar Audiveris**. Completa el asistente del sistema y pulsa **Usar Audiveris** cuando se detecte la instalación.
-- En otros sistemas se abre la página de publicaciones. La configuración manual permite localizar un ejecutable existente.
-- Audiveris se instala por separado. Consulta [los avisos y condiciones de distribución](THIRD_PARTY_NOTICES.md).
-- Rust ejecuta Audiveris por lotes en una carpeta temporal y devuelve la exportación MusicXML. La carpeta se elimina al terminar el proceso. Se rechazan exportaciones con varios movimientos para evitar perderlos silenciosamente.
-- El selector de compases controla el teclado y los datos laterales. Los colores se asignan por instante de inicio dentro del pentagrama elegido. Si una altura se repite, el teclado utiliza el color de su primera aparición.
+## Licencia
 
-## Estado del prototipo
-
-Los botones están en una barra de compases. Cuando Audiveris entrega un proyecto OMR compatible, la vista analizada muestra su imagen binaria con regiones seleccionables y resalta el compás activo. Se puede alternar con el documento original. Si no se pueden asociar las regiones con los compases MusicXML, se conserva la barra de selección. Los MXL independientes muestran una vista esquemática del compás, sin reproducir la maquetación original.
-
-Los números indican el orden temporal dentro del pentagrama seleccionado. Las notas simultáneas comparten número. Si una tecla aparece varias veces, muestra todos sus números y conserva el color de la primera aparición.
-
-## Audio y atajos
-
-- Espacio selecciona y toca el siguiente grupo de notas. Mantenerlo pulsado sostiene el sonido hasta soltarlo.
-- Las teclas físicas A W S E D F T G Y H U J K O L P ; corresponden a semitonos consecutivos desde Do4. Mantenerlas pulsadas sostiene las notas.
-- También se pueden pulsar las teclas del piano y las cabezas de nota o filas de la vista esquemática.
-- El audio utiliza muestras locales de Salamander Grand Piano de Alexander Holm bajo CC BY 3.0. Véase `public/piano/ATTRIBUTION.txt`.
-
-## Recientes y caché
-
-El menú **Abrir archivo** muestra hasta 20 rutas recientes. Al cargar la lista o intentar abrir una ruta desaparecida, se eliminan las entradas correspondientes.
-
-En escritorio, Rust guarda la exportación MusicXML y el proyecto OMR en el directorio de datos de la aplicación. La clave SHA-256 combina el nombre del archivo y su tamaño. Una segunda huella del contenido evita reutilizar resultados cuando dos archivos tienen igual nombre y tamaño pero contenido diferente.
-
-El arpegio Do4, Mi4, Sol4, Do5 se reproduce tras una transcripción nueva exitosa. Abrir un resultado de caché o importar MusicXML directamente no lo reproduce.
-
-La conexión CLI está implementada y requiere una instalación local de Audiveris. Aún debe probarse con una instalación real y documentos representativos. El indicador de procesamiento es indeterminado. La visualización PDF depende del soporte del WebView. La distribución portable de Audiveris y Java sigue pendiente.
-
-## Referencias
-
-- [CLI de Audiveris](https://audiveris.github.io/audiveris/_pages/guides/advanced/cli/)
-- [Estructura de archivos OMR](https://audiveris.github.io/audiveris/_pages/reference/outputs/omr/)
-- [Formato MXL](https://www.w3.org/2021/06/musicxml40/tutorial/compressed-mxl-files/)
+Kaivo se distribuye bajo [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). El código previamente publicado bajo Apache 2.0 conserva sus avisos y su licencia en [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt). Las muestras de piano y otros componentes mantienen sus propias condiciones. Consulta [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

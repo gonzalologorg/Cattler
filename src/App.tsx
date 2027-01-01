@@ -2,18 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import type { DragEvent, ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { EngineSetup } from "./EngineSetup";
 import { I18nProvider, languages, localizedKey, localizedNote, useI18n } from "./i18n";
 import type { Language } from "./i18n";
 import { inspectDocument } from "./documentBridge";
 import { readMusicDocument } from "./musicDocument";
 import type { Score } from "./musicDocument";
-import { noteColor, SchematicScore } from "./ScorePreview";
+import { SchematicScore } from "./ScorePreview";
+import { handColor, measureOnsets, scoreTimeline } from "./scoreTimeline";
 import { AnalyzedSheet } from "./AnalyzedSheet";
 import { readGeometry } from "./omrGeometry";
 import type { SheetGeometry } from "./omrGeometry";
 import { pianoPointerHandlers, playCompletionArpeggio, releasePianoGroup, releasePianoVoice, startPianoVoice, tapPiano, unlockPianoAudio } from "./pianoAudio";
 import "./App.css";
+
+const repositoryUrl = "https://github.com/gonzalologorg/Cattler";
 
 type IconName = "logo" | "sheet" | "upload" | "folder" | "music" | "right" | "left" | "keyboard" | "info" | "close" | "check";
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
@@ -48,7 +52,7 @@ type NativeDocument = {
   processed: boolean; cacheHit: boolean;
 };
 
-function Piano({ score, selected, hand, step, held }: { score: Score | null; selected: number; hand: "right" | "left"; step: number; held: Set<number> }) {
+function Piano({ score, selected, hand, onset, held }: { score: Score | null; selected: number; hand: "right" | "left"; onset: number | null; held: Set<number> }) {
   const { t, language } = useI18n();
   const displayNote = (midi: number) => localizedNote(noteName(midi), language);
   const scroller = useRef<HTMLDivElement>(null);
@@ -67,9 +71,9 @@ function Piano({ score, selected, hand, step, held }: { score: Score | null; sel
   }
   let whiteIndex = 0;
   const measure = score?.measures[selected];
-  const staff = hand === "right" ? 1 : 2;
-  const times = measure ? [...new Set(measure.notes.filter(n => n.staff === staff).map(n => n.onset))].sort((a, b) => a - b) : [];
-  const nextKeys = new Set(measure && step >= 0 ? measure.notes.filter(n => n.staff === staff && n.onset === times[step]).map(n => n.midi) : []);
+  const times = measure ? measureOnsets(measure) : [];
+  const current = onset ?? times[0] ?? null;
+  const nextKeys = new Set(measure ? measure.notes.filter(n => n.onset === current).map(n => n.midi) : []);
   useEffect(() => {
     const midi = [...nextKeys][0];
     const container = scroller.current;
@@ -79,27 +83,29 @@ function Piano({ score, selected, hand, step, held }: { score: Score | null; sel
       if (left < container.scrollLeft || left + key.offsetWidth > container.scrollLeft + container.clientWidth)
         container.scrollTo({ left: Math.max(0, left - container.clientWidth / 2), behavior: "smooth" });
     }
-  }, [step, selected, hand, score]);
-  const highlights = new Map<number, { color: string; orders: number[] }>();
+  }, [onset, selected, hand, score]);
+  const highlights = new Map<number, { staff: number; order: number; color: string; active: boolean; distance: number }[]>();
   if (measure) {
-    for (const note of measure.notes.filter(n => n.staff === staff)) {
-      const order = times.indexOf(note.onset) + 1;
-      const existing = highlights.get(note.midi);
-      if (existing) { if (!existing.orders.includes(order)) existing.orders.push(order); }
-      else highlights.set(note.midi, { color: noteColor(note.onset, measure, staff), orders: [order] });
+    for (const note of measure.notes.filter(n => n.staff === 1 || n.staff === 2)) {
+      const staffTimes = [...new Set(measure.notes.filter(n => n.staff === note.staff).map(n => n.onset))].sort((a, b) => a - b);
+      const order = staffTimes.indexOf(note.onset) + 1;
+      const entries = highlights.get(note.midi) ?? [];
+      if (!entries.some(entry => entry.staff === note.staff && entry.order === order))
+        entries.push({ staff: note.staff, order, color: handColor(note.staff, note.onset, measure, current), active: note.onset === current, distance: Math.abs(note.onset - (current ?? 0)) });
+      highlights.set(note.midi, entries);
     }
   }
   return <section className="piano-panel" aria-label={t("Piano interactivo")}>
     <div className="piano-heading">
       <div className="section-title"><span className="small-icon"><Icon name="keyboard" /></span><div><h2>{t("Teclado de piano")}</h2><p>{measure ? `${t("Compás")} ${measure.number} · ${t(hand === "right" ? "Mano derecha" : "Mano izquierda")}` : t("Explora las notas del teclado")}</p></div></div>
       <div className="piano-status"><span className="status-dot"/>{pressed.size || held.size ? [...new Set([...pressed, ...held])].map(displayNote).join(", ") :
-        step >= 0 && times[step] !== undefined ? `${t("Orden")} ${step + 1} · ${[...nextKeys].map(displayNote).join(", ")}` : t("Pulsa una tecla para escuchar")}</div>
+        nextKeys.size ? [...nextKeys].map(displayNote).join(", ") : t("Pulsa una tecla para escuchar")}</div>
     </div>
     <div className="shortcut-legend" aria-label={t("Atajos de teclado")}>
       <span><kbd>←</kbd><kbd>→</kbd> {t("Cambiar compás")}</span>
       <span><kbd>↑</kbd> {t("Mano derecha")}</span>
       <span><kbd>↓</kbd> {t("Mano izquierda")}</span>
-      <span><kbd>{t("Espacio")}</kbd> {t("Siguiente nota")}</span>
+      <span><kbd>{t("Espacio")}</kbd> {t("Mantener para seguir el ritmo")}</span>
       <span><kbd>A–;</kbd> {t("Tocar piano")}</span>
     </div>
     <div className="piano-scroll" ref={scroller}>
@@ -109,15 +115,19 @@ function Piano({ score, selected, hand, step, held }: { score: Score | null; sel
           const index = whiteIndex;
           if (!isBlack) whiteIndex++;
           const pointer = pianoPointerHandlers(midi);
+          const entries = highlights.get(midi);
+          const colors = entries ? [1, 2].map(staff => entries.filter(entry => entry.staff === staff).sort((a, b) => a.distance - b.distance)[0]?.color).filter((color): color is string => !!color) : [];
+          const background = colors.length > 1 ? `linear-gradient(90deg, ${colors[0]} 50%, ${colors[1]} 50%)` : colors[0];
           return <button key={midi} type="button" data-midi={midi} aria-label={displayNote(midi)} title={displayNote(midi)}
             className={`key ${isBlack ? "black" : "white"} ${pressed.has(midi) || held.has(midi) ? "pressed" : ""} ${nextKeys.has(midi) ? "next-key" : ""}`}
-            style={{ ...(isBlack ? { left: `calc(${index} * var(--white-width) - var(--black-width) / 2)` } : {}), ...(highlights.has(midi) ? { background: highlights.get(midi)?.color, color: "#201b31" } : {}) }}
+            style={{ ...(isBlack ? { left: `calc(${index} * var(--white-width) - var(--black-width) / 2)` } : {}), ...(background ? { background, color: "#201b31" } : {}) }}
             onPointerDown={e => { pointer.onPointerDown(e); if (e.button === 0) mark(midi, true); }}
             onPointerUp={e => { pointer.onPointerUp(e); mark(midi, false); }}
             onPointerCancel={e => { pointer.onPointerCancel(e); mark(midi, false); }}
             onLostPointerCapture={e => { pointer.onLostPointerCapture(e); mark(midi, false); }}
             onClick={e => { if (e.detail === 0) tapPiano(midi); }}>
-              {highlights.has(midi) && <span className="key-order">{highlights.get(midi)?.orders.join(",")}</span>}
+              {entries && <span className="key-order">{entries.sort((a, b) => Number(b.active) - Number(a.active) || a.order - b.order).map(entry =>
+                <span key={`${entry.staff}:${entry.order}`} className={entry.active ? "current-order" : ""} style={{ borderColor: entry.color }} title={`${t(entry.staff === 1 ? "Mano derecha" : "Mano izquierda")} · ${entry.order}`}>{entry.order}</span>)}</span>}
               {!isBlack && midi % 12 === 0 ? displayNote(midi) : ""}
             </button>;
         })}
@@ -137,9 +147,10 @@ function WorkspaceApp() {
   const [score, setScore] = useState<Score | null>(null);
   const [pages, setPages] = useState<SheetGeometry[]>([]);
   const [original, setOriginal] = useState(false);
-  const [schematic, setSchematic] = useState(false);
-  const [step, setStep] = useState(-1);
-  const keepStepOnAdvance = useRef(false);
+  const [schematic, setSchematic] = useState(true);
+  const [activeOnset, setActiveOnset] = useState<number | null>(null);
+  const playbackTimers = useRef(new Set<number>());
+  const playing = useRef(false);
   const [held, setHeld] = useState<Set<number>>(new Set());
   const heldCodes = useRef(new Set<string>());
   const [selected, setSelected] = useState(0);
@@ -153,6 +164,41 @@ function WorkspaceApp() {
   const openNativeRef = useRef<(path: string) => void>(() => {});
   const dragDepth = useRef(0);
   const importVersion = useRef(0);
+  const measureButtons = useRef<HTMLDivElement>(null);
+  const selection = useRef({ selected, activeOnset });
+  selection.current = { selected, activeOnset };
+  useEffect(() => {
+    const strip = measureButtons.current;
+    const button = strip?.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (!strip || !button) return;
+    const left = button.getBoundingClientRect().left - strip.getBoundingClientRect().left + strip.scrollLeft;
+    if (left < strip.scrollLeft || left + button.offsetWidth > strip.scrollLeft + strip.clientWidth)
+      strip.scrollLeft = left - (strip.clientWidth - button.offsetWidth) / 2;
+  }, [selected, score]);
+  function stopPlayback() {
+    playing.current = false;
+    for (const timer of playbackTimers.current) window.clearTimeout(timer);
+    playbackTimers.current.clear();
+    releasePianoGroup("space:");
+  }
+  function selectMeasure(index: number) {
+    stopPlayback();
+    setSelected(index);
+    setActiveOnset(null);
+  }
+  function selectNote(index: number, onset: number, staff: number) {
+    stopPlayback();
+    setSelected(index);
+    setActiveOnset(onset);
+    setHand(staff === 2 ? "left" : "right");
+  }
+  function selectHand(side: "right" | "left") {
+    stopPlayback();
+    setHand(side);
+    const notes = score?.measures[selected]?.notes.filter(n => n.staff === (side === "right" ? 1 : 2));
+    const times = [...new Set(notes?.map(n => n.onset) ?? [])].sort((a, b) => a - b);
+    if (times.length) setActiveOnset(times.find(time => time >= (activeOnset ?? 0)) ?? times[0]);
+  }
   useEffect(() => {
     if (!isTauri()) return;
     const configured = localStorage.getItem("cattler-audiveris") ?? "";
@@ -213,52 +259,61 @@ function WorkspaceApp() {
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); releasePianoGroup("computer:"); };
   }, [fileMenu, settings]);
   useEffect(() => {
-    if (keepStepOnAdvance.current) { keepStepOnAdvance.current = false; return; }
-    setStep(-1);
-  }, [selected, hand, score]);
-  useEffect(() => {
-    function release(event: KeyboardEvent) { if (event.code === "Space" || event.key === " ") releasePianoGroup("space:"); }
-    function blur() { releasePianoGroup("space:"); releasePianoGroup("pointer:"); }
-    window.addEventListener("keyup", release);
-    window.addEventListener("blur", blur);
-    return () => {
-      window.removeEventListener("keyup", release);
-      window.removeEventListener("blur", blur);
-      blur();
-    };
-  }, []);
-  useEffect(() => {
+    function later(callback: () => void, delay: number) {
+      const timer = window.setTimeout(() => { playbackTimers.current.delete(timer); callback(); }, delay);
+      playbackTimers.current.add(timer);
+    }
+    function playFromSelection() {
+      if (!score || playing.current) return;
+      const events = scoreTimeline(score);
+      const position = selection.current;
+      const first = events.findIndex(event => event.measure > position.selected ||
+        (event.measure === position.selected && event.onset >= (position.activeOnset ?? 0)));
+      if (first < 0) return;
+      playing.current = true;
+      const beatMs = 60000 / Math.min(400, Math.max(20, score.tempo ?? 100));
+      function playEvent(index: number) {
+        if (!playing.current) return;
+        const event = events[index];
+        setSelected(event.measure);
+        setActiveOnset(event.onset);
+        event.notes.forEach((note, voice) => {
+          const id = `space:${index}:${voice}`;
+          startPianoVoice(id, note.midi);
+          later(() => releasePianoVoice(id), Math.max(40, note.duration * beatMs));
+        });
+        if (index + 1 < events.length) {
+          later(() => playEvent(index + 1), Math.max(1, (events[index + 1].beat - event.beat) * beatMs));
+        } else {
+          const end = Math.max(...events.slice(first).flatMap(e => e.notes.map(n => e.beat + n.duration)));
+          later(() => { playing.current = false; }, Math.max(40, (end - event.beat) * beatMs));
+        }
+      }
+      playEvent(first);
+    }
     function shortcut(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
       if (fileMenu || settings || e.altKey || e.ctrlKey || e.metaKey || target?.closest("input, textarea, select, [contenteditable=true]")) return;
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(e.key) || !score) return;
       e.preventDefault();
-      if (e.key === "ArrowLeft") setSelected(i => Math.max(0, i - 1));
-      if (e.key === "ArrowRight") setSelected(i => Math.min(score.measures.length - 1, i + 1));
-      if (e.key === "ArrowUp") setHand("right");
-      if (e.key === "ArrowDown") setHand("left");
-      if (e.key === " " && !e.repeat) {
-        const staff = hand === "right" ? 1 : 2;
-        let measureIndex = selected;
-        let times = [...new Set(score.measures[measureIndex].notes.filter(n => n.staff === staff).map(n => n.onset))].sort((a, b) => a - b);
-        let next = step + 1;
-        if (next >= times.length) {
-          if (measureIndex + 1 >= score.measures.length) return;
-          measureIndex++;
-          times = [...new Set(score.measures[measureIndex].notes.filter(n => n.staff === staff).map(n => n.onset))].sort((a, b) => a - b);
-          next = 0;
-          keepStepOnAdvance.current = true;
-          setSelected(measureIndex);
-        }
-        releasePianoGroup("space:");
-        for (const note of score.measures[measureIndex].notes.filter(n => n.staff === staff && n.onset === times[next]))
-          startPianoVoice(`space:${note.midi}`, note.midi);
-        setStep(times.length ? next : -1);
-      }
+      if (e.key === "ArrowLeft") selectMeasure(Math.max(0, selection.current.selected - 1));
+      if (e.key === "ArrowRight") selectMeasure(Math.min(score.measures.length - 1, selection.current.selected + 1));
+      if (e.key === "ArrowUp") selectHand("right");
+      if (e.key === "ArrowDown") selectHand("left");
+      if (e.key === " " && !e.repeat) playFromSelection();
     }
+    function release(e: KeyboardEvent) { if (e.code === "Space" || e.key === " ") stopPlayback(); }
+    function blur() { stopPlayback(); releasePianoGroup("pointer:"); }
     window.addEventListener("keydown", shortcut);
-    return () => window.removeEventListener("keydown", shortcut);
-  }, [score, selected, hand, step, fileMenu, settings]);
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", shortcut);
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", blur);
+      blur();
+    };
+  }, [score, fileMenu, settings]);
   useEffect(() => {
     if (!file) { setUrl(""); return; }
     const objectUrl = URL.createObjectURL(file);
@@ -303,8 +358,9 @@ function WorkspaceApp() {
       setFromCache(false);
       setPages(geometry);
       setOriginal(false);
-      setSchematic(["mxl", "musicxml", "xml"].includes(extension));
+      setSchematic(true);
       setSelected(0);
+      setActiveOnset(null);
     } catch (cause) {
       if (version === importVersion.current) {
         setError(typeof cause === "string" ? cause : cause instanceof Error ? cause.message : "No se pudo abrir el archivo.");
@@ -337,8 +393,9 @@ function WorkspaceApp() {
       setScore(result);
       setPages(geometry);
       setOriginal(false);
-      setSchematic(!opened.music);
+      setSchematic(true);
       setSelected(0);
+      setActiveOnset(null);
       setFromCache(opened.cacheHit);
       if (opened.processed) playCompletionArpeggio();
     } catch (cause) {
@@ -370,12 +427,11 @@ function WorkspaceApp() {
     setFileMenu(true);
   }
   const activeMeasure = score?.measures[selected];
-  const activeStaff = hand === "right" ? 1 : 2;
-  const activeTimes = activeMeasure
-    ? [...new Set(activeMeasure.notes.filter(note => note.staff === activeStaff).map(note => note.onset))].sort((a, b) => a - b)
+  const currentOnset = activeOnset ?? (activeMeasure ? measureOnsets(activeMeasure)[0] ?? null : null);
+  const selectedKeys = activeMeasure && currentOnset !== null
+    ? [...new Set(activeMeasure.notes.filter(note => (note.staff === 1 || note.staff === 2) && note.onset === currentOnset).map(note => note.midi))].sort((a, b) => a - b)
     : [];
-  const previewIndex = Math.max(0, step);
-  const upcoming = previewIndex < activeTimes.length ? { staff: activeStaff, onset: activeTimes[previewIndex] } : null;
+  const upcoming = currentOnset !== null ? { staff: hand === "right" ? 1 : 2, onset: currentOnset } : null;
   function drop(e: DragEvent) {
     e.preventDefault();
     dragDepth.current = 0;
@@ -385,9 +441,15 @@ function WorkspaceApp() {
   return <main className="app" onDragEnter={e => { e.preventDefault(); dragDepth.current++; setDragging(true); }}
     onDragOver={e => e.preventDefault()} onDragLeave={e => { e.preventDefault(); dragDepth.current--; if (dragDepth.current <= 0) setDragging(false); }} onDrop={drop}>
     <header className="topbar">
-      <div className="brand"><span className="brand-mark"><Icon name="logo" size={25}/></span><span>Cattler</span></div>
-      <span className="top-divider"/><span className="top-label">{t("Visor de partituras")}</span>
+      <div className="brand"><img className="brand-mark" src="/brand/kaivo-mark.svg" alt=""/><span>kaivo</span></div>
+      <span className="top-divider"/><span className="top-label">{t("Music Learning Companion")}</span>
       <div className="top-actions">
+        <a className="secondary about-link" href={repositoryUrl} target="_blank" rel="noreferrer" onClick={event => {
+          if (isTauri()) {
+            event.preventDefault();
+            void openUrl(repositoryUrl).catch(console.error);
+          }
+        }}>{t("Acerca de")}</a>
         <label className="language-picker"><span aria-hidden="true">◎</span><select aria-label={t("Idioma")} value={language} onChange={e => setLanguage(e.target.value as Language)}>
           {languages.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
         </select></label>
@@ -435,19 +497,19 @@ function WorkspaceApp() {
               {fromCache && <span className="badge">{t("Desde caché")}</span>}
               {!/\.(mxl|musicxml|xml)$/i.test(file.name) && <button className="secondary" onClick={() => setSchematic(!schematic)} aria-pressed={schematic}>{t(schematic ? "Ver documento" : "Vista esquemática")}</button>}
               {!!pages.length && !schematic && <button className="secondary" onClick={() => setOriginal(!original)}>{t(original ? "Vista analizada" : "Ver original")}</button>}
-              <button className="icon-button" aria-label={t("Cerrar partitura")} onClick={() => { setFile(null); setScore(null); setPages([]); setError(""); }}><Icon name="close" size={18}/></button>
+              <button className="icon-button" aria-label={t("Cerrar partitura")} onClick={() => { stopPlayback(); setFile(null); setScore(null); setPages([]); setError(""); }}><Icon name="close" size={18}/></button>
             </div>}
             {!file && <span className="badge"><span className="status-dot"/>{t("Sin archivo")}</span>}
           </div>
           {score && !busy && <div className="measure-nav" aria-label={t("Seleccionar compás")}>
             <span>{t("Compases")}</span>
-            <div className="measure-buttons">{score.measures.map((m, i) => <button key={i} className={selected === i ? "active" : ""} aria-pressed={selected === i} onClick={() => setSelected(i)}>{m.number}</button>)}</div>
+            <div className="measure-buttons" ref={measureButtons}>{score.measures.map((m, i) => <button key={i} className={selected === i ? "active" : ""} aria-pressed={selected === i} onClick={() => selectMeasure(i)}>{m.number}</button>)}</div>
           </div>}
           <div className={`canvas ${dragging ? "dragging" : ""} ${file && !busy ? "has-file" : ""}`}>
             {busy ? <div className="loading" role="status"><span className="spinner"/><h3>{t("Procesando partitura")}</h3><p>{t("Interpretando el documento…")}</p></div> :
-             score && schematic ? <SchematicScore score={score} selected={selected} onSelect={setSelected} upcoming={upcoming}/> :
-             !!pages.length && !original ? <AnalyzedSheet pages={pages} selected={selected} onSelect={setSelected}/> :
-             file && score && /\.(mxl|musicxml|xml)$/i.test(file.name) ? <SchematicScore score={score} selected={selected} onSelect={setSelected} upcoming={upcoming}/> :
+             score && schematic ? <SchematicScore score={score} selected={selected} onSelect={selectMeasure} onSelectNote={selectNote} upcoming={upcoming}/> :
+             !!pages.length && !original ? <AnalyzedSheet pages={pages} selected={selected} onSelect={selectMeasure}/> :
+             file && score && /\.(mxl|musicxml|xml)$/i.test(file.name) ? <SchematicScore score={score} selected={selected} onSelect={selectMeasure} onSelectNote={selectNote} upcoming={upcoming}/> :
              file && url ? (/\.pdf$/i.test(file.name)
               ? <object className="pdf-view" data={url} type="application/pdf"><p>{t("La vista previa PDF no está disponible en este entorno.")}</p></object>
               : <img className="sheet-image" src={url} alt={t("Partitura importada")}/>) :
@@ -465,19 +527,27 @@ function WorkspaceApp() {
       <aside className="details">
         <div className="section-title"><span className="small-icon"><Icon name="info"/></span><div><h2>{t("Información")}</h2><p>{t("Datos de la partitura")}</p></div></div>
         <div className="detail-divider"/>
+        <div className="lcd-card">
+        <div className="lcd-heading">{t("Lectura musical")}</div>
+        <div className="pressed-note-display" aria-live="off">
+          <span className="field-label">{t("Teclas pulsadas")}</span>
+          <div className="pressed-note-value">{selectedKeys.length
+            ? selectedKeys.map(midi => localizedNote(noteName(midi), language)).join(" · ") : "—"}</div>
+        </div>
         <div className="field"><span className="field-label">{t("Tonalidad")}</span><div className="value-box"><Icon name="music" size={17}/><span>{score ? localizedKey(score.measures[selected].key, language, t) : t("Sin detectar")}</span></div></div>
-        <div className="field"><span className="field-label">{t("Compás seleccionado")}</span><div className="value-box"><Icon name="sheet" size={17}/><span>{score?.measures[selected]?.number ?? t("Sin seleccionar")}</span></div></div>
-        <div className="field"><span className="field-label">{t("Notas en el compás")}</span><div className="value-box"><span className="number-icon">#</span><span>{score ? score.measures[selected].notes.filter(n => n.staff === (hand === "right" ? 1 : 2)).length : "—"}</span></div></div>
+        <div className="field"><span className="field-label">{t("Compás seleccionado")}</span><div className="value-box"><Icon name="sheet" size={17}/><span>{activeMeasure ? `${activeMeasure.number} / ${score?.measures.length}` : t("Sin seleccionar")}</span></div></div>
+        <div className="field"><span className="field-label">{t("Notas en el compás")}</span><div className="value-box"><span className="number-icon">#</span><span>{activeMeasure ? activeMeasure.notes.length : "—"}</span></div></div>
+        </div>
         <div className="detail-divider"/>
-        <div className="field hands"><span className="field-label">{t("Mano para previsualizar")}</span><p>{t("Selecciona el pentagrama que quieres visualizar.")}</p>
-          {(["right", "left"] as const).map(side => <button key={side} className={`hand-option ${hand === side ? "selected" : ""}`} aria-pressed={hand === side} onClick={() => setHand(side)}>
+        <div className="field hands"><span className="field-label">{t("Seleccionar mano")}</span>
+          {(["right", "left"] as const).map(side => <button key={side} className={`hand-option ${hand === side ? "selected" : ""}`} aria-pressed={hand === side} onClick={() => selectHand(side)}>
             <Icon name={side} size={22}/><span>{t(side === "right" ? "Mano derecha" : "Mano izquierda")}</span><span className="radio">{hand === side && <Icon name="check" size={12}/>}</span>
           </button>)}
         </div>
-        <div className="hint"><Icon name="info" size={17}/><span>{t(score ? "Los colores siguen el orden de las notas del pentagrama seleccionado." : "Importa una partitura para consultar sus compases.")}</span></div>
+        <div className="hint"><Icon name="info" size={17}/><span>{t(score ? "Azul para la mano derecha y rojo para la izquierda." : "Importa una partitura para consultar sus compases.")}</span></div>
       </aside>
     </div>
-    <Piano score={score} selected={selected} hand={hand} step={step} held={held}/>
+    <Piano score={score} selected={selected} hand={hand} onset={currentOnset} held={held}/>
   </main>;
 }
 export default function App() {

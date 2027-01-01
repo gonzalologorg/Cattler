@@ -186,5 +186,5 @@ pub fn run() {
             engine_download::install_engine
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Cattler");
+        .expect("error while running Kaivo");
 }

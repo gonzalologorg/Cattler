@@ -8,6 +8,13 @@ export const languages: { code: Language; label: string }[] = [
 ];
 // Spanish is the fallback. Entries are English, French and Portuguese.
 const translations: Record<string, [string, string, string]> = {
+  "Acerca de": ["About", "À propos", "Sobre"],
+  "Teclas pulsadas": ["Pressed keys", "Touches enfoncées", "Teclas pressionadas"],
+  "Mantener para seguir el ritmo": ["Hold to follow the rhythm", "Maintenir pour suivre le rythme", "Manter para seguir o ritmo"],
+  "Seleccionar mano": ["Select hand", "Sélectionner la main", "Selecionar mão"],
+  "Azul para la mano derecha y rojo para la izquierda.": ["Blue for the right hand and red for the left.", "Bleu pour la main droite et rouge pour la gauche.", "Azul para a mão direita e vermelho para a esquerda."],
+  "Music Learning Companion": ["Music Learning Companion", "Compagnon d’apprentissage musical", "Companheiro de aprendizado musical"],
+  "Lectura musical": ["Music readout", "Lecture musicale", "Leitura musical"],
   "Idioma": ["Language", "Langue", "Idioma"],
   "Visor de partituras": ["Sheet music viewer", "Lecteur de partitions", "Visualizador de partituras"],
   "Motor OMR": ["OMR engine", "Moteur OMR", "Motor OMR"],
@@ -68,7 +75,6 @@ const translations: Record<string, [string, string, string]> = {
   "pulsos de negra": ["quarter-note beats", "temps de noire", "tempos de semínima"],
   "con puntillo": ["dotted", "pointée", "pontuada"],
   "Vista esquemática · Cada compás aparece una vez": ["Schematic view · Each measure appears once", "Vue schématique · Chaque mesure apparaît une fois", "Vista esquemática · Cada compasso aparece uma vez"],
-  "Vista analizada": ["Analyzed view", "Vue analysée", "Vista analisada"],
   "Página": ["Page", "Page", "Página"],
   "Compases detectados en la hoja": ["Measures detected on the page", "Mesures détectées sur la page", "Compassos detectados na folha"],
   "Tocar": ["Play", "Jouer", "Tocar"],
@@ -94,7 +100,7 @@ const translations: Record<string, [string, string, string]> = {
   "Audiveris está disponible para reconocer partituras.": ["Audiveris is ready to recognize scores.", "Audiveris est prêt à reconnaître les partitions.", "O Audiveris está disponível para reconhecer partituras."],
   "Instalar Audiveris": ["Install Audiveris", "Installer Audiveris", "Instalar Audiveris"],
   "Detectar instalación": ["Detect installation", "Détecter l’installation", "Detectar instalação"],
-  "Cattler descargará el instalador oficial. Después podrás completar la instalación con el asistente del sistema.": ["Cattler will download the official installer. Then complete installation with the system setup wizard.", "Cattler téléchargera le programme officiel. Vous pourrez ensuite terminer l’installation avec l’assistant du système.", "O Cattler baixará o instalador oficial. Depois, conclua a instalação com o assistente do sistema."],
+  "Kaivo descargará el instalador oficial. Después podrás completar la instalación con el asistente del sistema.": ["Kaivo will download the official installer. Then complete installation with the system setup wizard.", "Kaivo téléchargera le programme officiel. Vous pourrez ensuite terminer l’installation avec l’assistant du système.", "O Kaivo baixará o instalador oficial. Depois, conclua a instalação com o assistente do sistema."],
   "Licencia GNU AGPLv3": ["GNU AGPLv3 license", "Licence GNU AGPLv3", "Licença GNU AGPLv3"],
   "Audiveris es software libre de sus autores. Puedes usarlo y redistribuirlo bajo las condiciones de su licencia.": ["Audiveris is free software owned by its authors. You may use and redistribute it under its license terms.", "Audiveris est un logiciel libre appartenant à ses auteurs. Vous pouvez l’utiliser et le redistribuer selon les conditions de sa licence.", "O Audiveris é software livre de seus autores. Você pode usá-lo e redistribuí-lo conforme os termos da licença."],
   "Leer la licencia completa": ["Read the full license", "Lire la licence complète", "Ler a licença completa"],
@@ -115,7 +121,7 @@ const translations: Record<string, [string, string, string]> = {
   "Ruta seleccionada. Guarda para utilizarla.": ["Path selected. Save it to use it.", "Chemin sélectionné. Enregistrez-le pour l’utiliser.", "Caminho selecionado. Salve para usá-lo."],
   "Descargando desde la publicación oficial…": ["Downloading from the official release…", "Téléchargement depuis la version officielle…", "Baixando da versão oficial…"],
   "Descarga terminada. Abre el instalador para continuar.": ["Download complete. Open the installer to continue.", "Téléchargement terminé. Ouvrez le programme d’installation pour continuer.", "Download concluído. Abra o instalador para continuar."],
-  "Completa el asistente del sistema. Cattler buscará Audiveris al volver a esta ventana.": ["Complete the system setup wizard. Cattler will look for Audiveris when you return.", "Terminez l’assistant du système. Cattler recherchera Audiveris à votre retour.", "Conclua o assistente do sistema. O Cattler procurará o Audiveris ao voltar."],
+  "Completa el asistente del sistema. Kaivo buscará Audiveris al volver a esta ventana.": ["Complete the system setup wizard. Kaivo will look for Audiveris when you return.", "Terminez l’assistant du système. Kaivo recherchera Audiveris à votre retour.", "Conclua o assistente do sistema. O Kaivo procurará o Audiveris ao voltar."],
   "No se pudo abrir el archivo.": ["Could not open the file.", "Impossible d’ouvrir le fichier.", "Não foi possível abrir o arquivo."],
   "Selecciona PDF, JPG, PNG, MXL o MusicXML.": ["Select PDF, JPG, PNG, MXL or MusicXML.", "Sélectionnez PDF, JPG, PNG, MXL ou MusicXML.", "Selecione PDF, JPG, PNG, MXL ou MusicXML."],
   "El archivo original ya no existe. Se eliminó de recientes.": ["The original file no longer exists. It was removed from recent files.", "Le fichier original n’existe plus. Il a été retiré des récents.", "O arquivo original não existe mais. Ele foi removido dos recentes."]
@@ -141,8 +147,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   function setLanguage(next: Language) { update(next); localStorage.setItem("cattler-language", next); }
   useEffect(() => { document.documentElement.lang = language; }, [language]);
   function t(text: string) {
-    const index = language === "en" ? 0 : language === "fr" ? 1 : language === "pt" ? 2 : -1;
-    return index < 0 ? text : translations[text]?.[index] ?? text;
+    if (language === "es") return text;
+    const index = language === "en" ? 0 : language === "fr" ? 1 : 2;
+    return translations[text]?.[index] ?? text;
   }
   return <Context.Provider value={{ language, setLanguage, t }}>{children}</Context.Provider>;
 }
@@ -159,5 +166,6 @@ export function localizedNote(name: string, language: Language): string {
 }
 
 export function localizedKey(key: string, language: Language, t: (text: string) => string) {
+  if (t(key) !== key) return t(key);
   return key.split(" ").map((part, index) => index === 0 ? localizedNote(part, language) : t(part)).join(" ");
 }
